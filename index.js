@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import { PRIVACY_HTML, SUPPORT_HTML } from './pages.js';
+import { createNews } from './news.js';
 import { pathToFileURL } from 'node:url';
 
 import { WebSocket, WebSocketServer } from 'ws';
@@ -203,6 +204,12 @@ export function createHandler(deps) {
     try {
       if (req.method === 'GET' && url.pathname === '/health') {
         sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/news') {
+        const getNews = deps.news ?? (deps.news = createNews({ fetchImpl: deps.fetchImpl ?? fetch }));
+        res.writeHead(200, { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=120' });
+        res.end(JSON.stringify(await getNews()));
         return;
       }
       if (req.method === 'GET' && url.pathname === '/quotes') {
