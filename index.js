@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { PRIVACY_HTML, SUPPORT_HTML } from './pages.js';
 import { pathToFileURL } from 'node:url';
 
 import { WebSocket, WebSocketServer } from 'ws';
@@ -189,6 +190,12 @@ export function createHandler(deps) {
       return;
     }
     const url = new URL(req.url || '/', 'http://localhost');
+    const publicPage = { '/privacy': PRIVACY_HTML, '/support': SUPPORT_HTML }[url.pathname.replace(/\/$/, '')];
+    if (req.method === 'GET' && publicPage) {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+      res.end(publicPage);
+      return;
+    }
     if (!allowed(req, proxyToken)) {
       sendJson(res, 401, { error: 'The price server refused the request.' });
       return;
