@@ -7,16 +7,18 @@ function page(title, body) {
 
 export const PRIVACY_HTML = page('Privacy Policy', `
 <h1>Privacy Policy</h1>
-<p class="muted">Simple Money, Tech Stocks (iOS app) · Effective November 30, 2026</p>
+<p class="muted">Simple Money, Tech Stocks (iOS app) · Effective November 30, 2026 (updated for notifications)</p>
 <p>Simple Money, Tech Stocks is a simple stock watchlist. We built it to collect nothing about you.</p>
 <h2>No accounts</h2>
 <p>There is no sign-up and no login. You never give us your name, email, phone number, or any other personal information to use the app.</p>
 <h2>No personal data collected</h2>
-<p>We do not collect, store, sell, or share personal data. We do not collect your location, contacts, photos, financial accounts, or device identifiers.</p>
+<p>We do not collect, store, sell, or share personal data. We do not collect your name, email, location, contacts, photos, financial accounts, or advertising identifiers.</p>
 <h2>No tracking or ads</h2>
 <p>The app has no advertising, no analytics or tracking SDKs, and does not track you across other apps or websites.</p>
 <h2>Your watchlist stays on your device</h2>
-<p>The list of stocks you follow is saved only on your iPhone. Deleting the app deletes the watchlist.</p>
+<p>The list of stocks you follow is saved on your iPhone. If you turn on price-move alerts, a copy of the ticker symbols is kept with your anonymous push token on our server so we can alert you (see Notifications below). Deleting the app deletes the watchlist.</p>
+<h2>Notifications (optional)</h2>
+<p>If you turn on notifications, the app sends our server an anonymous push token (a random address issued by Apple and Expo that lets us deliver a notification to your iPhone), the ticker symbols on your watchlist, and your notification choices ("New posts" and "Big price moves") plus whether Pro is active. We use these only to send the alerts you asked for. The token is not linked to your name, email, or Apple ID, and we never sell or share it or use it for advertising or tracking. Notifications are delivered through Apple Push Notification service and the Expo push service. Turn notifications off in the app's About screen, or in iPhone Settings, to stop alerts; turning both alerts off deletes your token from our server, and tokens from devices that haven't opened the app in 60 days are deleted automatically.</p>
 <h2>Where prices come from</h2>
 <p>Stock prices, charts, and company details come from a third-party market data provider. The app requests them through our own server (simple-money-proxy.onrender.com), which only receives the ticker symbols being looked up. Our server does not log or keep personal information. Like any web server, our hosting provider may briefly process standard technical information such as IP addresses to deliver and secure the service; we do not use it to identify you.</p>
 <h2>Children</h2>
@@ -37,7 +39,8 @@ export const SUPPORT_HTML = page('Support', `
 <p><strong>Do I need an account?</strong> No. Open the app and start watching stocks.</p>
 <p><strong>Why are prices labeled "indicative"?</strong> Prices come from a third-party data provider and can be delayed or differ slightly from the official last sale. Use your broker for trading decisions.</p>
 <p><strong>Why aren't prices moving?</strong> Prices update live while the U.S. market is open (9:30 AM to 4:00 PM Eastern, Monday to Friday). Outside those hours you see the last close.</p>
-<p><strong>Where is my watchlist saved?</strong> Only on your iPhone. If you delete the app, the watchlist is removed.</p>
+<p><strong>Where is my watchlist saved?</strong> On your iPhone. If you turn on alerts, the ticker symbols are also kept with an anonymous push token on our server so we can send them.</p>
+<p><strong>How do alerts work?</strong> "New posts" (free) tells you when Simple Money publishes a new post or note. "Big price moves" (Pro) tells you when a stock on your list is up or down 3% or more on the day during U.S. market hours, at most once per stock per day. Turn them on or off in the app's About screen.</p>
 <p><strong>Is this financial advice?</strong> No. Simple Money is for information and education only.</p>
 <h2>More from Simple Money</h2>
 <p>Read the newsletter at <a href="https://simplemoneyrr.substack.com">simplemoneyrr.substack.com</a> and follow <a href="https://x.com/SimpleMoneyRR">@SimpleMoneyRR</a> on X.</p>

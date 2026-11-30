@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { PRIVACY_HTML, SUPPORT_HTML } from './pages.js';
 import { createNews } from './news.js';
+import { createAlerts, createStore, normalizeDevice, validToken } from './alerts.js';
 import { pathToFileURL } from 'node:url';
 
 import { WebSocket, WebSocketServer } from 'ws';
@@ -34,7 +35,7 @@ export function normalizeSymbols(value) {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
 function sendJson(res, status, body) {
@@ -58,6 +59,21 @@ function presentedToken(req) {
 function allowed(req, proxyToken) {
   if (!proxyToken) return true;
   return presentedToken(req) === proxyToken;
+}
+
+async function readJson(req, limit = 8192) {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new Error('too large');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null');
+  } catch {
+    return null;
+  }
 }
 
 async function loadQuotes(symbols, deps) {
@@ -212,6 +228,37 @@ export function createHandler(deps) {
         res.end(JSON.stringify(await getNews()));
         return;
       }
+      if (req.method === 'POST' && url.pathname.startsWith('/devices')) {
+        if (!deps.alerts) {
+          sendJson(res, 503, { error: 'Alerts are not available right now.' });
+          return;
+        }
+        const { store, alerts } = await deps.alerts;
+        const body = await readJson(req).catch(() => null);
+        if (url.pathname === '/devices') {
+          const device = normalizeDevice(body);
+          if (!device) {
+            sendJson(res, 400, { error: 'Send a valid push token.' });
+            return;
+          }
+          if (!device.posts && !device.moves) await store.deleteDevice(device.token);
+          else await store.putDevice(device);
+          sendJson(res, 200, { ok: true, posts: device.posts, moves: device.moves && device.pro });
+          return;
+        }
+        if (url.pathname === '/devices/remove' && validToken(body?.token)) {
+          await store.deleteDevice(body.token);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        if (url.pathname === '/devices/test' && validToken(body?.token)) {
+          const result = await alerts.testPush(body.token);
+          sendJson(res, result.ok ? 200 : 400, result);
+          return;
+        }
+        sendJson(res, 400, { error: 'Send a valid push token.' });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/quotes') {
         const symbols = normalizeSymbols(url.searchParams.get('symbols'));
         if (symbols.length === 0) {
@@ -277,7 +324,31 @@ export function start(env = process.env) {
   const proxyToken = (env.PROXY_TOKEN || '').trim();
   const port = Number(env.PORT) || 8787;
   const hub = createHub({ token });
-  const handler = createHandler({ token, proxyToken, fetchImpl: fetch, hub });
+  const deps = { token, proxyToken, fetchImpl: fetch, hub };
+  deps.news = createNews({ fetchImpl: fetch });
+  deps.alerts = createStore((env.REDIS_URL || '').trim())
+    .catch((error) => {
+      console.error('Key Value unavailable, using memory store:', error.message);
+      return createStore('');
+    })
+    .then((store) => {
+      const alerts = createAlerts({
+        store,
+        getNews: deps.news,
+        loadQuotes: (symbols) => loadQuotes(symbols, deps),
+        accessToken: (env.EXPO_PUSH_ACCESS_TOKEN || '').trim(),
+      });
+      if (env.ALERTS_DISABLED !== '1') alerts.startPolling();
+      console.log(`alerts ready (store: ${store.kind})`);
+      return { store, alerts };
+    })
+    .catch((error) => {
+      console.error('alerts unavailable', error.message);
+      deps.alerts = null;
+      throw error;
+    });
+  deps.alerts.catch(() => undefined);
+  const handler = createHandler(deps);
   const server = createServer((req, res) => {
     void handler(req, res);
   });
