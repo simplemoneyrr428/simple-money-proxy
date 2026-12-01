@@ -6,6 +6,75 @@ export const LINKS = {
   substack: 'https://simplemoneyrr.substack.com',
 };
 const SUBSTACK_FEED = 'https://simplemoneyrr.substack.com/feed';
+const SUBSTACK_POSTS = 'https://simplemoneyrr.substack.com/api/v1/posts?limit=20';
+const MAX_HTML = 200_000;
+
+/**
+ * Allow-list HTML sanitizer for post bodies shown in the app's reader (which also runs with JavaScript off).
+ * Keeps text formatting, links, images and figures; drops scripts, styles, iframes, forms, event handlers,
+ * Substack widgets (subscribe buttons, embeds) and any non-http(s) URLs.
+ */
+const ALLOWED_TAGS = new Set([
+  'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'b', 'em', 'i', 'u', 's', 'sup', 'sub', 'code', 'pre',
+  'blockquote', 'ul', 'ol', 'li', 'a', 'img', 'figure', 'figcaption', 'span', 'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+]);
+const DROP_WITH_CONTENT = /<(script|style|iframe|noscript|form|button|svg|object|embed|video|audio|template|select|textarea)\b[\s\S]*?<\/\1\s*>/gi;
+
+function safeUrl(value) {
+  const url = decode(String(value ?? '')).trim();
+  return /^https?:\/\//i.test(url) ? url.replace(/"/g, '%22') : '';
+}
+
+export function sanitizeHtml(html) {
+  let out = String(html ?? '').slice(0, MAX_HTML);
+  out = out.replace(/<!--[\s\S]*?-->/g, '').replace(DROP_WITH_CONTENT, '');
+  // Substack subscribe/share widgets and "button-wrapper" blocks are not useful in the app.
+  out = out.replace(/<(div|p)[^>]*class="[^"]*(subscription-widget|button-wrapper|subscribe-widget|share-dialog|captioned-button)[^"]*"[\s\S]*?<\/\1>/gi, '');
+  out = out.replace(/<\/?([a-zA-Z0-9]+)([^>]*)>/g, (tag, name, attrs) => {
+    const lower = name.toLowerCase();
+    if (!ALLOWED_TAGS.has(lower)) return '';
+    if (tag.startsWith('</')) return `</${lower}>`;
+    if (lower === 'a') {
+      const href = safeUrl(attrs.match(/\bhref\s*=\s*"([^"]*)"/i)?.[1] ?? attrs.match(/\bhref\s*=\s*'([^']*)'/i)?.[1]);
+      return href ? `<a href="${href}">` : '<a>';
+    }
+    if (lower === 'img') {
+      const src = safeUrl(attrs.match(/\bsrc\s*=\s*"([^"]*)"/i)?.[1]);
+      if (!src) return '';
+      const alt = (attrs.match(/\balt\s*=\s*"([^"]*)"/i)?.[1] ?? '').replace(/[<>"]/g, '');
+      return `<img src="${src}" alt="${alt}">`;
+    }
+    return `<${lower}>`;
+  });
+  return out.replace(/<p>\s*<\/p>/g, '').trim();
+}
+
+export function parsePostsApi(body) {
+  const posts = Array.isArray(body?.posts) ? body.posts : Array.isArray(body) ? body : [];
+  const items = [];
+  for (const p of posts) {
+    const url = typeof p?.canonical_url === 'string' ? p.canonical_url : '';
+    const publishedAt = iso(p?.post_date);
+    if (!url || !publishedAt || p?.is_published === false) continue;
+    const isFree = (p.audience ?? 'everyone') === 'everyone';
+    const html = isFree && p.body_html ? sanitizeHtml(p.body_html) : '';
+    items.push({
+      id: `substack-post:${url}`,
+      source: 'substack-post',
+      title: clean(p.title),
+      subtitle: clean(p.subtitle) || null,
+      text: clean(p.description || p.subtitle || p.truncated_body_text || ''),
+      url,
+      publishedAt,
+      cover: safeUrl(p.cover_image) || null,
+      html: html || null,
+      full: Boolean(html),
+      images: [],
+    });
+  }
+  return items;
+}
+
 const SUBSTACK_PROFILE_ID = 576076552;
 const SUBSTACK_NOTES = `https://substack.com/api/v1/reader/feed/profile/${SUBSTACK_PROFILE_ID}`;
 const X_HANDLE = 'SimpleMoneyRR';
@@ -46,13 +115,21 @@ export function parseRss(xml) {
     const url = clean(tag('link'));
     const publishedAt = iso(clean(tag('pubDate')));
     if (!url || !publishedAt) continue;
+    const content = block.match(/<content:encoded>([\s\S]*?)<\/content:encoded>/)?.[1] ?? '';
+    const html = content ? sanitizeHtml(content.replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, '')) : '';
+    const cover = safeUrl(block.match(/<enclosure[^>]+url="([^"]+)"/)?.[1]);
     items.push({
       id: `substack-post:${url}`,
       source: 'substack-post',
       title: clean(tag('title')),
+      subtitle: null,
       text: clean(tag('description')),
       url,
       publishedAt,
+      cover: cover || null,
+      html: html || null,
+      full: Boolean(html),
+      images: [],
     });
   }
   return items;
@@ -83,7 +160,12 @@ export function parseSubstackNotes(body) {
     if (c.user_id !== SUBSTACK_PROFILE_ID || c.restacked) continue;
     const text = noteText(c);
     const publishedAt = iso(c.date);
-    if (!text || !publishedAt) continue;
+    const images = (Array.isArray(c.attachments) ? c.attachments : [])
+      .filter((a) => a?.type === 'image')
+      .map((a) => safeUrl(a.imageUrl ?? a.image_url ?? a.url))
+      .filter(Boolean)
+      .slice(0, 4);
+    if ((!text && !images.length) || !publishedAt) continue;
     items.push({
       id: `substack-note:${c.id}`,
       source: 'substack-note',
@@ -91,6 +173,9 @@ export function parseSubstackNotes(body) {
       text,
       url: `https://substack.com/@simplemoneyrr/note/c-${c.id}`,
       publishedAt,
+      html: null,
+      full: true,
+      images,
     });
   }
   return items;
@@ -183,7 +268,14 @@ export function createNews({ fetchImpl = fetch, env = process.env, now = () => D
   async function refresh() {
     const [x, posts, notes] = await Promise.allSettled([
       loadX(env, fetchImpl),
-      getText(SUBSTACK_FEED, fetchImpl).then(parseRss),
+      // The posts API carries full free-post HTML and more history; the RSS feed is the fallback.
+      getText(SUBSTACK_POSTS, fetchImpl)
+        .then((text) => {
+          const items = parsePostsApi(JSON.parse(text));
+          if (!items.length) throw new Error('no posts');
+          return items;
+        })
+        .catch(() => getText(SUBSTACK_FEED, fetchImpl).then(parseRss)),
       getText(SUBSTACK_NOTES, fetchImpl).then((text) => parseSubstackNotes(JSON.parse(text))),
     ]);
     if (x.status === 'fulfilled') lastGood.x = x.value.items;
