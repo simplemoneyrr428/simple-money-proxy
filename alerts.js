@@ -69,7 +69,7 @@ export function moveMessage(quote, pct) {
 export function postMessage(item) {
   const text = (item.title || item.text || '').replace(/\s+/g, ' ').trim();
   return {
-    title: item.source === 'substack-post' ? 'New from Simple Money' : 'Simple Money',
+    title: 'Latest news',
     body: text.length > 140 ? `${text.slice(0, 137)}…` : text,
   };
 }
