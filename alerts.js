@@ -62,7 +62,7 @@ export function moveMessage(quote, pct, reason = null) {
   const sign = up ? '+' : '−';
   return {
     title: `${quote.symbol} ${up ? 'up' : 'down'} ${sign}${Math.abs(pct).toFixed(1)}% today`,
-    body: `${quote.symbol} is at $${quote.price.toFixed(2)}, ${up ? 'up' : 'down'} from $${quote.previousClose.toFixed(2)} at the last close.${reason ? ` In the news: ${reason}` : ''} Indicative price, not financial advice.`,
+    body: `${quote.symbol} is at $${quote.price.toFixed(2)}, ${up ? 'up' : 'down'} from $${quote.previousClose.toFixed(2)} at the last close.${reason ? ` In the news: ${reason}.` : ''} Indicative price, not financial advice.`,
   };
 }
 

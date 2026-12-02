@@ -136,7 +136,7 @@ describe('why: push alert reason', () => {
     const body = moveMessage(q, 4.26, '“Nvidia raises outlook” (reuters.com)').body;
     assert.equal(
       body,
-      'NVDA is at $104.26, up from $100.00 at the last close. In the news: “Nvidia raises outlook” (reuters.com) Indicative price, not financial advice.',
+      'NVDA is at $104.26, up from $100.00 at the last close. In the news: “Nvidia raises outlook” (reuters.com). Indicative price, not financial advice.',
     );
     assert.equal(changePct(q) > 4, true);
   });
