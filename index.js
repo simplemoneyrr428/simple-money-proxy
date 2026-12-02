@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { PRIVACY_HTML, SUPPORT_HTML } from './pages.js';
 import { createNews } from './news.js';
+import { createWhy } from './why.js';
 import { createAlerts, createStore, normalizeDevice, validToken } from './alerts.js';
 import { pathToFileURL } from 'node:url';
 
@@ -288,6 +289,22 @@ export function createHandler(deps) {
         sendJson(res, 200, profileFromMeta(body));
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/why') {
+        const [ticker] = normalizeSymbols(url.searchParams.get('ticker'));
+        if (!ticker) {
+          sendJson(res, 400, { error: 'Name a ticker.' });
+          return;
+        }
+        const why =
+          deps.why ??
+          (deps.why = createWhy({
+            token: deps.token,
+            fetchImpl: deps.fetchImpl ?? fetch,
+            loadQuotes: (symbols) => loadQuotes(symbols, deps),
+          }));
+        sendJson(res, 200, await why.why(ticker));
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/stream') {
         const symbols = normalizeSymbols(url.searchParams.get('symbols'));
         if (symbols.length === 0 || !deps.hub) {
@@ -326,6 +343,7 @@ export function start(env = process.env) {
   const hub = createHub({ token });
   const deps = { token, proxyToken, fetchImpl: fetch, hub };
   deps.news = createNews({ fetchImpl: fetch });
+  deps.why = createWhy({ token, fetchImpl: fetch, loadQuotes: (symbols) => loadQuotes(symbols, deps) });
   deps.alerts = createStore((env.REDIS_URL || '').trim())
     .catch((error) => {
       console.error('Key Value unavailable, using memory store:', error.message);
@@ -336,6 +354,7 @@ export function start(env = process.env) {
         store,
         getNews: deps.news,
         loadQuotes: (symbols) => loadQuotes(symbols, deps),
+        getReason: (symbol) => deps.why.reason(symbol),
         accessToken: (env.EXPO_PUSH_ACCESS_TOKEN || '').trim(),
       });
       if (env.ALERTS_DISABLED !== '1') alerts.startPolling();

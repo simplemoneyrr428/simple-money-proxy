@@ -57,12 +57,12 @@ export function changePct(quote) {
   return ((quote.price - quote.previousClose) / quote.previousClose) * 100;
 }
 
-export function moveMessage(quote, pct) {
+export function moveMessage(quote, pct, reason = null) {
   const up = pct > 0;
   const sign = up ? '+' : '−';
   return {
     title: `${quote.symbol} ${up ? 'up' : 'down'} ${sign}${Math.abs(pct).toFixed(1)}% today`,
-    body: `${quote.symbol} is at $${quote.price.toFixed(2)}, ${up ? 'up' : 'down'} from $${quote.previousClose.toFixed(2)} at the last close. Indicative price, not financial advice.`,
+    body: `${quote.symbol} is at $${quote.price.toFixed(2)}, ${up ? 'up' : 'down'} from $${quote.previousClose.toFixed(2)} at the last close.${reason ? ` In the news: ${reason}` : ''} Indicative price, not financial advice.`,
   };
 }
 
@@ -161,7 +161,7 @@ export async function sendPushes(messages, { fetchImpl = fetch, accessToken = ''
   return sent;
 }
 
-export function createAlerts({ store, getNews, loadQuotes, fetchImpl = fetch, accessToken = '', now = () => new Date() }) {
+export function createAlerts({ store, getNews, loadQuotes, getReason = null, fetchImpl = fetch, accessToken = '', now = () => new Date() }) {
   const send = (messages) => sendPushes(messages, { fetchImpl, accessToken, store });
 
   async function checkNews() {
@@ -203,7 +203,13 @@ export function createAlerts({ store, getNews, loadQuotes, fetchImpl = fetch, ac
       if (pct === null || Math.abs(pct) < MOVE_THRESHOLD_PCT) continue;
       // At most one alert per stock per day.
       if (!(await store.claim(`moved:${session.day}:${quote.symbol}`))) continue;
-      const msg = moveMessage(quote, pct);
+      let reason = null;
+      try {
+        reason = getReason ? await getReason(quote.symbol, pct) : null;
+      } catch {
+        reason = null; // the alert still goes out without a reason
+      }
+      const msg = moveMessage(quote, pct, reason);
       for (const d of devices) {
         if (d.symbols.includes(quote.symbol)) {
           messages.push({ to: d.token, sound: 'default', ...msg, data: { type: 'stock', symbol: quote.symbol } });
