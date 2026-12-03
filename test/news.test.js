@@ -27,21 +27,48 @@ test('parses Substack posts, notes and X embed posts', () => {
   assert.deepEqual(merged.map((i) => i.source), ['x', 'substack-note', 'substack-post']);
 });
 
-test('feed survives a failing X source and caches', async () => {
+const site = { stories: [
+  { id: '402611880', kind: 'story', headline: 'Salesforce Shares Drop', paragraphs: ['One.', 'Two.'], credit: 'Someone / Wikimedia Commons (CC BY 4.0).', image: 'https://simplemoneynews.com/img/402611880-aa.jpg', publishedAt: '2026-12-02T21:54:18.852Z', substackUrl: 'https://substack.com/@simplemoneyrr/note/c-402611880', webUrl: 'https://simplemoneynews.com/news/salesforce-shares-drop-402611880' },
+  { id: 'nmx7823fm1g', kind: 'story', headline: 'New Website Story', paragraphs: ['Body.'], credit: '', image: 'https://simplemoneynews.com/img/nmx7823fm1g-bb.jpg', publishedAt: '2026-12-03T14:00:00Z', webUrl: 'https://simplemoneynews.com/news/new-website-story-nmx7823fm1g' },
+  { id: '399860164', kind: 'brief', text: 'Tesla closed Friday at $400.', image: '', publishedAt: '2026-11-29T18:59:00.038Z', substackUrl: 'https://substack.com/@simplemoneyrr/note/c-399860164' },
+] };
+
+test('website stories keep the shape installed app builds accept', async () => {
+  const { parseWebsiteStories } = await import('../news.js');
+  const items = parseWebsiteStories(site);
+  assert.deepEqual(items.map((i) => i.source), ['substack-note', 'substack-note', 'substack-note']);
+  assert.equal(items[0].id, 'substack-note:402611880');
+  assert.equal(items[0].url, 'https://substack.com/@simplemoneyrr/note/c-402611880');
+  assert.equal(items[0].text, 'Salesforce Shares Drop\n\nOne.\n\nTwo.\n\nPhoto: Someone / Wikimedia Commons (CC BY 4.0).');
+  assert.deepEqual(items[0].images, ['https://simplemoneynews.com/img/402611880-aa.jpg']);
+  assert.equal(items[0].full, true);
+  assert.equal(items[1].id, 'site:nmx7823fm1g');
+  assert.equal(items[1].url, 'https://substack.com/@simplemoneynews?story=nmx7823fm1g');
+  assert.equal(items[2].text, 'Tesla closed Friday at $400.');
+  const SAFE_HOSTS = /^https:\/\/((www\.)?x\.com|twitter\.com|substack\.com|simplemoneyrr\.substack\.com)\//i;
+  for (const i of items) assert.ok(SAFE_HOSTS.test(i.url), i.url);
+  const web = parseWebsiteStories(site, { websiteLinks: true });
+  assert.equal(web[1].source, 'website');
+  assert.equal(web[1].url, 'https://simplemoneynews.com/news/new-website-story-nmx7823fm1g');
+  assert.equal(web[2].source, 'substack-note'); // a brief has no web page
+});
+
+test('feed reads the website store, survives a failing X source and caches', async () => {
   let calls = 0;
   const fetchImpl = async (url) => {
     calls += 1;
     if (url.includes('syndication')) return new Response('Rate limit exceeded', { status: 429 });
-    if (url.includes('/api/v1/posts')) return new Response('nope', { status: 404 });
-    if (url.endsWith('/feed')) return new Response(rss);
-    return new Response(JSON.stringify(notes));
+    if (url === 'https://simplemoneynews.com/api/stories') return new Response(JSON.stringify(site));
+    throw new Error(`unexpected fetch ${url}`);
   };
   const getNews = createNews({ fetchImpl, env: {} });
   const first = await getNews();
   assert.equal(first.sources.x, 'unavailable');
-  assert.equal(first.items.length, 2);
+  assert.equal(first.sources.website, 'ok');
+  assert.equal(first.items.length, 3);
+  assert.equal(first.items[0].id, 'site:nmx7823fm1g');
   await getNews();
-  assert.equal(calls, 4); // x, posts API (falls back), RSS, notes
+  assert.equal(calls, 2); // x, website (second call served from cache)
 });
 
 test('restores lost line breaks in notes', async () => {

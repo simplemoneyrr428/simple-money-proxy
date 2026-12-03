@@ -1,9 +1,11 @@
-// News feed for the app: Substack posts + Substack notes, plus @SimpleMoneyRR X posts when available.
+// News feed for the app: stories from the website's own store (https://simplemoneynews.com/api/stories),
+// plus @SimpleMoneyRR X posts when available. Substack is no longer read; the Substack parsers below are kept
+// only for reference and tests.
 // X posts come from the official X API when X_BEARER_TOKEN is set (paid, pay-per-use); otherwise from
 // X's public embed (syndication) timeline on a best-effort basis, which is often rate-limited.
 export const LINKS = {
   x: 'https://x.com/SimpleMoneyRR',
-  substack: 'https://simplemoneyrr.substack.com',
+  website: 'https://simplemoneynews.com',
 };
 const SUBSTACK_FEED = 'https://simplemoneyrr.substack.com/feed';
 const SUBSTACK_POSTS = 'https://simplemoneyrr.substack.com/api/v1/posts?limit=20';
@@ -80,7 +82,11 @@ const SUBSTACK_NOTES = `https://substack.com/api/v1/reader/feed/profile/${SUBSTA
 const X_HANDLE = 'SimpleMoneyRR';
 const MAX_ITEMS = 30;
 const TTL_MS = 10 * 60 * 1000;
-const UA = 'Mozilla/5.0 (compatible; SimpleMoneyNews/1.0; +https://simplemoneyrr.substack.com)';
+const UA = 'Mozilla/5.0 (compatible; SimpleMoneyNews/1.0; +https://simplemoneynews.com)';
+const WEBSITE_STORIES = 'https://simplemoneynews.com/api/stories';
+// Profile page used as the link for stories that were never on Substack. Installed app builds (11 and older)
+// only accept x.com / substack.com links; they open notes in their own reader, so this link is only an id.
+const PROFILE_URL = 'https://substack.com/@simplemoneynews';
 
 function decode(text) {
   return String(text ?? '')
@@ -181,6 +187,46 @@ export function parseSubstackNotes(body) {
   return items;
 }
 
+/**
+ * Website store records -> /news items. Installed app builds only accept source x | substack-post | substack-note and
+ * x.com / substack.com links, so by default every website story is sent as a full "substack-note" (shown whole in the
+ * app's own reader). Stories that were on Substack keep their note URL and id (so push "seen" ids do not change).
+ * With NEWS_WEBSITE_LINKS=1 (once every installed build accepts it) items use source "website" and the website URL.
+ */
+export function parseWebsiteStories(body, { websiteLinks = false } = {}) {
+  const items = [];
+  for (const r of Array.isArray(body?.stories) ? body.stories : []) {
+    const id = typeof r?.id === 'string' ? r.id : '';
+    const publishedAt = iso(r?.publishedAt);
+    if (!id || !publishedAt) continue;
+    let text;
+    if (r.kind === 'brief') text = String(r.text ?? '').trim();
+    else {
+      const paragraphs = Array.isArray(r.paragraphs) ? r.paragraphs.map((p) => String(p).trim()).filter(Boolean) : [];
+      if (!r.headline || !paragraphs.length) continue;
+      text = [String(r.headline).trim(), ...paragraphs, ...(r.credit ? [`Photo: ${String(r.credit).trim()}`] : [])].join('\n\n');
+    }
+    if (!text) continue;
+    const substackUrl = typeof r.substackUrl === 'string' && /^https:\/\/substack\.com\//.test(r.substackUrl) ? r.substackUrl : '';
+    const webUrl = typeof r.webUrl === 'string' && /^https:\/\/simplemoneynews\.com\//.test(r.webUrl) ? r.webUrl : '';
+    const image = safeUrl(r.image);
+    const useWeb = websiteLinks && webUrl;
+    items.push({
+      id: substackUrl ? `substack-note:${id}` : `site:${id}`,
+      source: useWeb ? 'website' : 'substack-note',
+      title: null,
+      text,
+      url: useWeb ? webUrl : substackUrl || `${PROFILE_URL}?story=${encodeURIComponent(id)}`,
+      webUrl: webUrl || null,
+      publishedAt,
+      html: null,
+      full: true,
+      images: image ? [image] : [],
+    });
+  }
+  return items;
+}
+
 function xItem(id, text, createdAt) {
   const publishedAt = iso(createdAt);
   if (!id || !publishedAt) return null;
@@ -263,30 +309,25 @@ export function createNews({ fetchImpl = fetch, env = process.env, now = () => D
   let cache = null;
   let pending = null;
   // Remember the last good result per source so one failing source never empties the feed.
-  const lastGood = { x: [], posts: [], notes: [] };
+  const lastGood = { x: [], website: [] };
+  const websiteLinks = env.NEWS_WEBSITE_LINKS === '1';
 
   async function refresh() {
-    const [x, posts, notes] = await Promise.allSettled([
+    const [x, website] = await Promise.allSettled([
       loadX(env, fetchImpl),
-      // The posts API carries full free-post HTML and more history; the RSS feed is the fallback.
-      getText(SUBSTACK_POSTS, fetchImpl)
-        .then((text) => {
-          const items = parsePostsApi(JSON.parse(text));
-          if (!items.length) throw new Error('no posts');
-          return items;
-        })
-        .catch(() => getText(SUBSTACK_FEED, fetchImpl).then(parseRss)),
-      getText(SUBSTACK_NOTES, fetchImpl).then((text) => parseSubstackNotes(JSON.parse(text))),
+      getText(WEBSITE_STORIES, fetchImpl, { Accept: 'application/json' }).then((text) => {
+        const items = parseWebsiteStories(JSON.parse(text), { websiteLinks });
+        if (!items.length) throw new Error('no website stories');
+        return items;
+      }),
     ]);
     if (x.status === 'fulfilled') lastGood.x = x.value.items;
-    if (posts.status === 'fulfilled') lastGood.posts = posts.value;
-    if (notes.status === 'fulfilled') lastGood.notes = notes.value;
+    if (website.status === 'fulfilled') lastGood.website = website.value;
     const body = {
-      items: mergeItems([lastGood.x, lastGood.posts, lastGood.notes]),
+      items: mergeItems([lastGood.x, lastGood.website]),
       sources: {
         x: x.status === 'fulfilled' ? x.value.via : 'unavailable',
-        substackPosts: posts.status === 'fulfilled' ? 'ok' : 'unavailable',
-        substackNotes: notes.status === 'fulfilled' ? 'ok' : 'unavailable',
+        website: website.status === 'fulfilled' ? 'ok' : 'unavailable',
       },
       links: LINKS,
       updatedAt: new Date(now()).toISOString(),
